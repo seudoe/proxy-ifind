@@ -67,10 +67,13 @@ function allow(key: string, perMin: number): boolean {
 	return ok;
 }
 
-function pick(list: Backend[], exclude: Set<Backend>): Backend | null {
+function pick(list: Backend[], exclude: Set<Backend>, pref?: string): Backend | null {
 	const now = Date.now();
 	const ok = list.filter((b) => !exclude.has(b) && b.openUntil <= now);
 	if (!ok.length) return null;
+	// Each Vercel project builds separately (different chunk hashes): stick a browser to the origin that served its HTML.
+	const sticky = pref && ok.find((b) => new URL(b.url).hostname === pref);
+	if (sticky) return sticky;
 	const min = Math.min(...ok.map((b) => b.inflight));
 	const ties = ok.filter((b) => b.inflight === min);
 	return ties[Math.floor(Math.random() * ties.length)];
@@ -250,9 +253,11 @@ export default {
 		async function proxy(req: Request): Promise<Response> {
 			const tried = new Set<Backend>();
 			let lastErr = "";
-			const attempts = isRead ? 2 : 1;
+			const isStatic = url.pathname.startsWith("/_next/");
+			const pref = /(?:^|;\s*)ifind_o=([^;]+)/.exec(request.headers.get("cookie") ?? "")?.[1];
+			const attempts = isStatic ? list.length : isRead ? 2 : 1;
 			for (let i = 0; i < attempts; i++) {
-				const b = pick(list, tried);
+				const b = pick(list, tried, pref);
 				if (!b) break;
 				tried.add(b);
 				const t0 = Date.now();
@@ -266,8 +271,15 @@ export default {
 						up.body?.cancel();
 						continue;
 					}
+					// chunk missing here = HTML came from another origin's build; try the others
+					if (isStatic && up.status === 404 && i < attempts - 1) {
+						up.body?.cancel();
+						continue;
+					}
 					up.status >= 500 ? markFail(b, env) : (b.fails = 0);
-					return reply(rewriteResponse(up, b, url.origin, rid, { "x-served-by": new URL(b.url).hostname }), { served_by: new URL(b.url).hostname, backend: b.url, attempt: i });
+					const out = rewriteResponse(up, b, url.origin, rid, { "x-served-by": new URL(b.url).hostname });
+					if (!isStatic && (up.headers.get("content-type") ?? "").includes("text/html")) out.headers.append("set-cookie", `ifind_o=${new URL(b.url).hostname}; Path=/; Max-Age=86400; HttpOnly; Secure; SameSite=Lax`);
+					return reply(out, { served_by: new URL(b.url).hostname, backend: b.url, attempt: i });
 				} catch (e) {
 					attemptsLog.push({ n: i, forwarded_to: target, backend: new URL(b.url).hostname, error: (e as Error).name === "TimeoutError" ? "timeout" : (e as Error).message, upstream_ms: Date.now() - t0 });
 					markFail(b, env);
