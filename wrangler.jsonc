@@ -1,0 +1,31 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "ifind-proxy",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-10-19",
+	"workers_dev": true,
+	"observability": { "enabled": true },
+	"upload_source_maps": true,
+	"vars": {
+		// Vercel origins (seudoe first). Replace/extend with the real *.vercel.app URLs.
+		"ORIGINS": "https://ifind-interns.vercel.app,https://ifind-usen.vercel.app,https://ifind-sam-wlh-ds.vercel.app",
+		"ORIGIN_SECRET_HEADER": "x-origin-secret",
+		"RATE_LIMIT_PER_MIN": "120",
+		"STRICT_RATE_PER_MIN": "10",
+		"STRICT_PATHS": "login|register|upload|chat|career-assistant",
+		// Not audited for ifind GET routes: only immutable static assets are cached by default.
+		"CACHE_PATHS": "^/_next/static/",
+		"CACHE_TTL_S": "30",
+		"CACHE_SWR_S": "60",
+		"MAX_BODY_BYTES": "4500000",
+		"TIMEOUT_MS": "30000",
+		"BREAKER_FAILS": "3",
+		"BREAKER_COOLDOWN_MS": "30000",
+		"DAILY_SOFT_BUDGET": "25000",
+		"DAILY_HARD_BUDGET": "32000",
+		"LOW_PRIORITY_PATHS": "^/api/(chat|career-assistant|recommend|notifications)",
+		"CRITICAL_PATHS": "login|register|apply"
+	},
+	"durable_objects": { "bindings": [{ "name": "QUOTA", "class_name": "Quota" }] },
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["Quota"] }]
+}
