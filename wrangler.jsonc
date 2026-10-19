@@ -8,7 +8,7 @@
 	"upload_source_maps": true,
 	"vars": {
 		// Vercel origins (seudoe first). Replace/extend with the real *.vercel.app URLs.
-		"ORIGINS": "https://ifind-interns.vercel.app,https://ifind-usen.vercel.app,https://ifind-sam-wlh-ds.vercel.app",
+		"ORIGINS": "https://ifind-interns.vercel.app,https://ifind-ifind.vercel.app,https://ifind-maharaj.vercel.app,https://ifind-usen.vercel.app,https://ifind-sam-wlh-ds.vercel.app,https://ifind-vedrp.vercel.app",
 		"ORIGIN_SECRET_HEADER": "x-origin-secret",
 		"RATE_LIMIT_PER_MIN": "120",
 		"STRICT_RATE_PER_MIN": "10",

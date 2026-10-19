@@ -158,9 +158,24 @@ export default {
 		const url = new URL(request.url);
 		const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
 		const list = getBackends(env);
+		const SENSITIVE_H = new Set(["cookie", "authorization", "x-origin-secret", "proxy-authorization"]);
+		const SENSITIVE_Q = /token|key|secret|pass|code|auth|sig/i;
+		const reqHeaders: Record<string, string> = {};
+		request.headers.forEach((v, k) => { reqHeaders[k] = SENSITIVE_H.has(k) ? `[redacted ${v.length}b]` : v.slice(0, 300); });
+		const query: Record<string, string> = {};
+		url.searchParams.forEach((v, k) => { query[k] = SENSITIVE_Q.test(k) ? "[redacted]" : v.slice(0, 200); });
+		const cf = (request.cf ?? {}) as Record<string, unknown>;
+		const info: Record<string, unknown> = {
+			client: { ip, country: cf.country, region: cf.region, city: cf.city, asn: cf.asn, as_org: cf.asOrganization, colo: cf.colo, tls: cf.tlsVersion, http: cf.httpProtocol },
+			request: { host: url.host, path: url.pathname, query, content_type: request.headers.get("content-type"), content_length: request.headers.get("content-length"), user_agent: request.headers.get("user-agent"), referer: request.headers.get("referer"), origin_header: request.headers.get("origin"), has_cookie: request.headers.has("cookie"), has_auth: request.headers.has("authorization"), headers: reqHeaders },
+			cf_ray: request.headers.get("cf-ray"),
+			origins_configured: list.map((b) => ({ url: b.url, inflight: b.inflight, breaker_open: b.openUntil > Date.now() })),
+		};
+		const attemptsLog: Record<string, unknown>[] = [];
 		const log = (status: number, extra: Record<string, unknown> = {}) =>
-			console.log(JSON.stringify({ svc: "ifind-proxy", event: "req", rid, ip, method: request.method, path: url.pathname, status, ms: Date.now() - start, ...extra }));
-		const reply = (res: Response, extra: Record<string, unknown> = {}) => (log(res.status, extra), res);
+			console.log(JSON.stringify({ t: new Date().toISOString(), svc: "ifind-proxy", event: "req", rid, method: request.method, status, total_ms: Date.now() - start, ...info, attempts: attemptsLog, ...extra }));
+		const reply = (res: Response, extra: Record<string, unknown> = {}) => (
+			log(res.status, { response: { content_type: res.headers.get("content-type"), content_length: res.headers.get("content-length"), cache_control: res.headers.get("cache-control"), location: res.headers.get("location"), set_cookie: res.headers.has("set-cookie") }, ...extra }), res);
 
 		if (url.pathname === "/__proxy/health") {
 			return json(200, { ok: true, backends: list.map((b) => ({ url: b.url, inflight: b.inflight, open: b.openUntil > Date.now() })), quota: { day: quotaDay, count: quotaCount } });
@@ -173,6 +188,7 @@ export default {
 		// rate limit
 		const strict = re(env.STRICT_PATHS)?.test(url.pathname) ?? false;
 		const ok = strict ? allow(`s:${ip}`, num(env.STRICT_RATE_PER_MIN, 10)) : allow(`g:${ip}`, num(env.RATE_LIMIT_PER_MIN, 120));
+		info.rate = { bucket: strict ? "strict" : "general", allowed: ok };
 		if (!ok) return reply(json(429, { error: "rate limited" }, { "retry-after": "10" }), { reason: strict ? "strict_rate" : "rate" });
 
 		// body limit
@@ -196,6 +212,7 @@ export default {
 
 		// quota guard (only requests that reach Vercel count)
 		const used = await quotaCheck(env, ctx);
+		info.quota = { used_today: used, soft: num(env.DAILY_SOFT_BUDGET, 0), hard: num(env.DAILY_HARD_BUDGET, 0) };
 		const hard = num(env.DAILY_HARD_BUDGET, 0);
 		const soft = num(env.DAILY_SOFT_BUDGET, 0);
 		if (hard && used > hard && !(re(env.CRITICAL_PATHS)?.test(url.pathname) ?? false)) {
@@ -232,8 +249,11 @@ export default {
 				const b = pick(list, tried);
 				if (!b) break;
 				tried.add(b);
+				const t0 = Date.now();
+				const target = b.url + url.pathname; // query is logged redacted under request.query
 				try {
 					const up = await forward(b, req, env, ip, rid, url.host);
+					attemptsLog.push({ n: i, forwarded_to: target, backend: new URL(b.url).hostname, upstream_status: up.status, upstream_ms: Date.now() - t0, inflight: b.inflight });
 					if ([502, 503, 504].includes(up.status) && isRead && i === 0 && list.length > 1) {
 						markFail(b, env);
 						lastErr = `status ${up.status}`;
@@ -241,8 +261,9 @@ export default {
 						continue;
 					}
 					up.status >= 500 ? markFail(b, env) : (b.fails = 0);
-					return reply(rewriteResponse(up, b, url.origin, rid, { "x-served-by": new URL(b.url).hostname }), { backend: b.url, attempt: i });
+					return reply(rewriteResponse(up, b, url.origin, rid, { "x-served-by": new URL(b.url).hostname }), { served_by: new URL(b.url).hostname, backend: b.url, attempt: i });
 				} catch (e) {
+					attemptsLog.push({ n: i, forwarded_to: target, backend: new URL(b.url).hostname, error: (e as Error).name === "TimeoutError" ? "timeout" : (e as Error).message, upstream_ms: Date.now() - t0 });
 					markFail(b, env);
 					lastErr = (e as Error).name === "TimeoutError" ? "timeout" : (e as Error).message;
 				}
