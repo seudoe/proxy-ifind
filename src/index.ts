@@ -36,6 +36,10 @@ const json = (status: number, body: unknown, headers: Record<string, string> = {
 
 const HOP = new Set(["connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade", "host"]);
 
+// "ifind-usen.vercel.app" -> "usen"; bold() uses Unicode bold letters (logs are plain text).
+const shortName = (host: string) => host.replace(/^https?:\/\//, "").replace(/^ifind-/, "").replace(/\.vercel\.app.*$/, "");
+const bold = (t: string) => t.replace(/[a-z0-9]/g, (c) => String.fromCodePoint(c <= "9" ? 0x1d7ce + Number(c) : 0x1d41a + c.charCodeAt(0) - 97));
+
 // ---- per-isolate state ---------------------------------------------------------------
 let backends: Backend[] | null = null;
 const buckets = new Map<string, { tokens: number; at: number }>();
@@ -173,8 +177,8 @@ export default {
 		};
 		const attemptsLog: Record<string, unknown>[] = [];
 		const log = (status: number, extra: Record<string, unknown> = {}) => {
-			const via = (extra.served_by as string) ?? (extra.cache ? `edge-cache(${extra.cache})` : `none(${extra.reason ?? "blocked"})`);
-			console.log({ message: `${request.method} ${url.pathname} -> ${via} ${status} ${Date.now() - start}ms ip=${ip}`, t: new Date().toISOString(), svc: "ifind-proxy", event: "req", rid, method: request.method, status, total_ms: Date.now() - start, served_by: via, ...info, attempts: attemptsLog, ...extra });
+			const via = (extra.served_by ? shortName(extra.served_by as string) : null) ?? (extra.cache ? `edge-cache(${extra.cache})` : `none(${extra.reason ?? "blocked"})`);
+			console.log({ message: `${request.method} ${url.pathname} -> ${extra.served_by ? bold(via) : via} ${status} ${Date.now() - start}ms ip=${ip}`, t: new Date().toISOString(), svc: "ifind-proxy", event: "req", rid, method: request.method, status, total_ms: Date.now() - start, served_by: via, ...info, attempts: attemptsLog, ...extra });
 		};
 		const reply = (res: Response, extra: Record<string, unknown> = {}) => (
 			log(res.status, { response: { content_type: res.headers.get("content-type"), content_length: res.headers.get("content-length"), cache_control: res.headers.get("cache-control"), location: res.headers.get("location"), set_cookie: res.headers.has("set-cookie") }, ...extra }), res);
