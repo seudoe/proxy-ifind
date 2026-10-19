@@ -172,8 +172,10 @@ export default {
 			origins_configured: list.map((b) => ({ url: b.url, inflight: b.inflight, breaker_open: b.openUntil > Date.now() })),
 		};
 		const attemptsLog: Record<string, unknown>[] = [];
-		const log = (status: number, extra: Record<string, unknown> = {}) =>
-			console.log(JSON.stringify({ t: new Date().toISOString(), svc: "ifind-proxy", event: "req", rid, method: request.method, status, total_ms: Date.now() - start, ...info, attempts: attemptsLog, ...extra }));
+		const log = (status: number, extra: Record<string, unknown> = {}) => {
+			const via = (extra.served_by as string) ?? (extra.cache ? `edge-cache(${extra.cache})` : `none(${extra.reason ?? "blocked"})`);
+			console.log({ message: `${request.method} ${url.pathname} -> ${via} ${status} ${Date.now() - start}ms ip=${ip}`, t: new Date().toISOString(), svc: "ifind-proxy", event: "req", rid, method: request.method, status, total_ms: Date.now() - start, served_by: via, ...info, attempts: attemptsLog, ...extra });
+		};
 		const reply = (res: Response, extra: Record<string, unknown> = {}) => (
 			log(res.status, { response: { content_type: res.headers.get("content-type"), content_length: res.headers.get("content-length"), cache_control: res.headers.get("cache-control"), location: res.headers.get("location"), set_cookie: res.headers.has("set-cookie") }, ...extra }), res);
 
