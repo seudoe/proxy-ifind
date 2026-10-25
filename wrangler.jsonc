@@ -1,6 +1,6 @@
 {
 	"$schema": "node_modules/wrangler/config-schema.json",
-	"name": "ifind-proxy",
+	"name": "ifind",
 	"main": "src/index.ts",
 	"compatibility_date": "2026-10-19",
 	"workers_dev": true,

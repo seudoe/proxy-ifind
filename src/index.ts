@@ -125,6 +125,11 @@ async function forward(b: Backend, req: Request, env: Env, ip: string, rid: stri
 	headers.set("x-forwarded-for", ip);
 	headers.set("x-forwarded-host", publicHost);
 	headers.set("x-forwarded-proto", "https");
+	headers.set("x-public-host", publicHost);
+	// Already verified against the public host at the edge; present the origin's own host so ifind's same-site check passes.
+	if (headers.has("origin")) headers.set("origin", b.url);
+	const ref = headers.get("referer");
+	if (ref) headers.set("referer", ref.split(publicHost).join(new URL(b.url).host));
 	if (env.ORIGIN_SECRET) headers.set(env.ORIGIN_SECRET_HEADER || "x-origin-secret", env.ORIGIN_SECRET);
 	b.inflight++;
 	try {
@@ -193,6 +198,13 @@ export default {
 
 		const method = request.method;
 		const isRead = method === "GET" || method === "HEAD";
+
+		// CSRF check moves to the edge: the origin only sees its own *.vercel.app host, so ifind's Origin-vs-Host check would reject the worker's host.
+		if (!isRead && request.headers.get("origin")) {
+			let same = false;
+			try { same = new URL(request.headers.get("origin")!).host === url.host; } catch { /* "null" origin */ }
+			if (!same) return reply(json(403, { success: false, error: "Cross-site request blocked" }), { reason: "csrf" });
+		}
 
 		// rate limit
 		const strict = re(env.STRICT_PATHS)?.test(url.pathname) ?? false;
