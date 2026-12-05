@@ -191,6 +191,12 @@ export default {
 		const reply = (res: Response, extra: Record<string, unknown> = {}) => (
 			log(res.status, { response: { content_type: res.headers.get("content-type"), content_length: res.headers.get("content-length"), cache_control: res.headers.get("cache-control"), location: res.headers.get("location"), set_cookie: res.headers.has("set-cookie") }, ...extra }), res);
 
+		// workers.dev also answers plain HTTP; send browsers to HTTPS before anything is forwarded (not for `wrangler dev`)
+		if (url.protocol === "http:" && url.hostname !== "localhost" && url.hostname !== "127.0.0.1") {
+			url.protocol = "https:";
+			return new Response(null, { status: 308, headers: { location: url.toString() } });
+		}
+
 		if (url.pathname === "/__proxy/health") {
 			return json(200, { ok: true, backends: list.map((b) => ({ url: b.url, inflight: b.inflight, open: b.openUntil > Date.now() })), quota: { day: quotaDay, count: quotaCount } });
 		}
